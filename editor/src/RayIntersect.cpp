@@ -305,9 +305,43 @@ bool BVH::occluded(const std::vector<RayTriangle>& tris,
     //
     // `ignore` is the shape the ray started from; skip its triangles. Without
     // that, a surface shadows itself and everything goes black.
-    (void)tris; (void)ray; (void)tMin; (void)tMax; (void)ignore;
-    return false;   // nothing occludes anything: the scene renders with no
-                    // shadows at all, which is a useful first checkpoint
+
+    if (nodes.empty()) return false;
+
+    glm::vec3 invDir = 1.0f / ray.direction; // Precompute inverse direction once
+
+    // Explicit stack of node indices
+    int stack[64];
+    int stackPtr = 0;
+    stack[stackPtr++] = 0; // Push root node
+
+    while (stackPtr > 0) {
+        const Node& node = nodes[stack[--stackPtr]]; // Pop next node
+
+        // Skip node if ray misses its bounding box
+        if (!node.box.intersect(ray, invDir, tMin, tMax)) continue;
+
+        // Leaf node: stop at the very first blocking hit
+        if (node.count > 0) {
+            for (int i = 0; i < node.count; i++) {
+                int triIndex = indices[node.start + i];
+                const RayTriangle& tri = tris[triIndex];
+
+                if (tri.shape == ignore) continue; // Prevent self-shadowing
+
+                float t, u, v;
+                if (intersectTriangle(tri, ray, tMin, tMax, t, u, v)) {
+                    return true; // Any hit blocks the shadow ray
+                }
+            }
+        // Interior node: push children onto stack
+        } else {
+            if (node.left  != -1) stack[stackPtr++] = node.left;
+            if (node.right != -1) stack[stackPtr++] = node.right;
+        }
+    }
+
+    return false;
 }
 
 float BVH::transmittance(const std::vector<RayTriangle>& tris,
