@@ -42,7 +42,7 @@
 // ---------------------------------------------------------------- AABB ----
 
 bool AABB::intersect(const Ray& r, const glm::vec3& invDir, float tMin, float tMax) const {
-    // TODO(bvh): the slab test -- does this ray cross this box
+    // TODO: (bvh): the slab test -- does this ray cross this box
     // For each of the three axes, find where the ray crosses the two planes
     // of that slab, keep the running [tMin, tMax] overlap, and reject as soon
     // as the interval closes. invDir is 1/direction, precomputed by the
@@ -60,7 +60,7 @@ bool AABB::intersect(const Ray& r, const glm::vec3& invDir, float tMin, float tM
 bool intersectTriangle(const RayTriangle& tri, const Ray& ray,
                        float tMin, float tMax,
                        float& tOut, float& uOut, float& vOut) {
-    // TODO(bvh): Moller-Trumbore ray/triangle intersection
+    // TODO: (bvh): Moller-Trumbore ray/triangle intersection
     // Moller-Trumbore. Return false unless the ray meets the triangle's
     // plane within [tMin, tMax] AND lands inside the triangle; on a hit write
     // the distance to tOut and the barycentric coordinates to uOut and vOut.
@@ -72,9 +72,37 @@ bool intersectTriangle(const RayTriangle& tri, const Ray& ray,
     //
     // Do NOT cull backfaces: refraction has to hit the far side of a closed
     // mesh from the inside, so a negative determinant is a legitimate hit.
-    (void)tri; (void)ray; (void)tMin; (void)tMax;
-    (void)tOut; (void)uOut; (void)vOut;
-    return false;
+
+constexpr float EPSILON = 1e-7f;
+
+    glm::vec3 edge1 = tri.v1 - tri.v0;
+    glm::vec3 edge2 = tri.v2 - tri.v0;
+
+    glm::vec3 pvec = glm::cross(ray.direction, edge2);
+    float det = glm::dot(edge1, pvec);
+
+    // Ray is parallel to the triangle (two-sided check)
+    if (std::abs(det) < EPSILON) return false;
+
+    float invDet = 1.0f / det;
+
+    glm::vec3 tvec = ray.origin - tri.v0;
+    float u = glm::dot(tvec, pvec) * invDet;
+    if (u < 0.0f || u > 1.0f) return false;
+
+    glm::vec3 qvec = glm::cross(tvec, edge1);
+    float v = glm::dot(ray.direction, qvec) * invDet;
+    if (v < 0.0f || u + v > 1.0f) return false;
+
+    float t = glm::dot(edge2, qvec) * invDet;
+    if (t < tMin || t > tMax) return false;
+
+    // Only write to output references once a valid hit is confirmed
+    tOut = t;
+    uOut = u;
+    vOut = v;
+    return true;
+
 }
 
 // ----------------------------------------------------------------- BVH ----
