@@ -365,6 +365,46 @@ float BVH::transmittance(const std::vector<RayTriangle>& tris,
     //
     // Returning 1.0f is the no-shadow checkpoint; returning
     // occluded(...) ? 0.0f : 1.0f gives you hard shadows to build on.
-    (void)tris; (void)ray; (void)tMin; (void)tMax; (void)ignore;
-    return 1.0f;
+
+      if (nodes.empty()) return 1.0f;
+
+    glm::vec3 invDir = 1.0f / ray.direction; // Precompute inverse direction once
+    float factor = 1.0f;                     // Running light survival factor
+
+    // Explicit stack of node indices
+    int stack[64];
+    int stackPtr = 0;
+    stack[stackPtr++] = 0; // Push root node
+
+    while (stackPtr > 0) {
+        const Node& node = nodes[stack[--stackPtr]]; // Pop next node
+
+        // Skip node if ray misses its bounding box
+        if (!node.box.intersect(ray, invDir, tMin, tMax)) continue;
+
+        // Leaf node: accumulate transparency across all triangles hit
+        if (node.count > 0) {
+            for (int i = 0; i < node.count; i++) {
+                int triIndex = indices[node.start + i];
+                const RayTriangle& tri = tris[triIndex];
+
+                if (tri.shape == ignore) continue; // Prevent self-shadowing
+
+                float t, u, v;
+                if (intersectTriangle(tri, ray, tMin, tMax, t, u, v)) {
+                    float transparency = tri.shape->getTransparency();
+                    if (transparency <= 0.0f) return 0.0f; // Opaque hit blocks all light
+
+                    factor *= transparency;
+                    if (factor < 0.001f) return 0.0f; // Too dark to matter, exit early
+                }
+            }
+        // Interior node: push children onto stack
+        } else {
+            if (node.left  != -1) stack[stackPtr++] = node.left;
+            if (node.right != -1) stack[stackPtr++] = node.right;
+        }
+    }
+
+    return factor;
 }
