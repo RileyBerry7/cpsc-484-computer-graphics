@@ -50,9 +50,37 @@ bool AABB::intersect(const Ray& r, const glm::vec3& invDir, float tMin, float tM
     //
     // Watch the degenerate case: a flat box (a floor, any planar mesh) has
     // zero extent on one axis, so tMin == tMax exactly on that slab.
-    (void)r; (void)invDir; (void)tMin; (void)tMax;
-    return true;   // "everything hits every box" -- correct but useless: the
-                   // tree still returns right answers, just at brute-force speed
+
+    // ray_t: inital intersection time interval, will be iteratively shrunk
+    
+    const glm::vec3& ray_orig  = r.origin;     // Anchor (Q)
+    //const glm::vec3& ray_dir   = r.direction;  // Direction (d)
+
+    // Axis Loop
+    for (int axis = 0; axis < 3; axis++) {
+
+        const float adinv = invDir[axis];                // Precomputed 1.0f / direction
+        float t0 = (mn[axis] - ray_orig[axis]) * adinv; // Calculate start time of intersection
+        float t1 = (mx[axis] - ray_orig[axis]) * adinv; // Calculate end time of intersection
+
+        //const interval& ax    = axis_interval(axis); // Bounding interval along current axis
+        //const double    adinv = 1.0 / ray_dir[axis]; // Equation denominator 
+        //auto t0 = (ax.min - ray_orig[axis]) * adinv; // Calculate start time of intersection
+        //auto t1 = (ax.max - ray_orig[axis]) * adinv; // Calculate end time of intersection
+        
+        if (t0 < t1) {
+            // Ray goes along the axis
+            if (t0 > tMin) tMin = t0; // Shrink time lower bound
+            if (t1 < tMax) tMax = t1; // Shrink time upper bound
+        } else {
+            // Ray goes against the axis
+            if (t1 > tMin) tMin  = t1; // Shrink time lower bound
+            if (t0 < tMax) tMax  = t0; // Shrink time upper bound
+        }
+
+        if (tMax <= tMin) return false; // Check if time interval is empty
+    }
+    return true; // Time interval not empty = hit
 }
 
 // ------------------------------------------------------------ triangle ----
@@ -73,7 +101,7 @@ bool intersectTriangle(const RayTriangle& tri, const Ray& ray,
     // Do NOT cull backfaces: refraction has to hit the far side of a closed
     // mesh from the inside, so a negative determinant is a legitimate hit.
 
-constexpr float EPSILON = 1e-7f;
+    constexpr float EPSILON = 1e-7f;
 
     glm::vec3 edge1 = tri.v1 - tri.v0;
     glm::vec3 edge2 = tri.v2 - tri.v0;
