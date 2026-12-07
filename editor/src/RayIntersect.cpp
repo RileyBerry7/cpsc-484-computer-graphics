@@ -135,8 +135,29 @@ bool intersectTriangle(const RayTriangle& tri, const Ray& ray,
 
 // ----------------------------------------------------------------- BVH ----
 
+//******************************************************************************************************************
+// Bounding Box Comparator Functions
+
+static bool box_compare(const std::vector<RayTriangle>& tris, int a, int b, int axis_index) {
+    // Compare triangle centroids along axis_index
+    float a_centroid = (tris[a].v0[axis_index] + tris[a].v1[axis_index] + tris[a].v2[axis_index]) / 3.0f;
+    float b_centroid = (tris[b].v0[axis_index] + tris[b].v1[axis_index] + tris[b].v2[axis_index]) / 3.0f;
+    return a_centroid < b_centroid;
+}
+
+static bool box_x_compare(const std::vector<RayTriangle>& tris, int a, int b) {
+    return box_compare(tris, a, b, 0); 
+}
+static bool box_y_compare(const std::vector<RayTriangle>& tris, int a, int b) {
+    return box_compare(tris, a, b, 1); 
+}
+static bool box_z_compare(const std::vector<RayTriangle>& tris, int a, int b) {
+    return box_compare(tris, a, b, 2); 
+}
+//________________________________________________________________________________________________________________________
+
 int BVH::buildRecursive(const std::vector<RayTriangle>& tris, int start, int count, int depth) {
-    // TODO(bvh): build one node -- bound it, decide leaf or split, recurse
+    // TODO: (bvh): build one node -- bound it, decide leaf or split, recurse
     // Build the subtree covering indices[start .. start+count) and return the
     // index of the node you created.
     //
@@ -159,17 +180,65 @@ int BVH::buildRecursive(const std::vector<RayTriangle>& tris, int start, int cou
     // Returning one big leaf (start, count, no recursion) is a legal BVH and
     // renders correctly -- just at brute-force speed. Start there, confirm
     // the image is right, then make it a tree.
-    (void)tris; (void)depth;
-    int nodeIndex = static_cast<int>(nodes.size());
-    nodes.push_back(Node());
-    nodes[nodeIndex].start = start;
-    nodes[nodeIndex].count = count;
-    return nodeIndex;
+
+    // Push a Node FIRST and remember its index
+    int nodeIdx = static_cast<int>(nodes.size());
+    nodes.emplace_back();
+
+    int end = start + count;
+
+    // Build new bounding box upfront
+    AABB bbox;
+    for (int object_index = start; object_index < end; object_index++) {
+        const RayTriangle& tri = tris[indices[object_index]];
+        bbox.expand(tri.v0);
+        bbox.expand(tri.v1);
+        bbox.expand(tri.v2);
+    }
+    nodes[nodeIdx].box = bbox;
+
+    // Choose longest axis
+    glm::vec3 extent = bbox.mx - bbox.mn;
+    int axis = (extent.x > extent.y && extent.x > extent.z) ? 0
+             : (extent.y > extent.z)                        ? 1
+                                                            : 2;
+
+    auto comparator = [&](int a, int b) {
+        return (axis == 0) ? box_x_compare(tris, a, b)
+             : (axis == 1) ? box_y_compare(tris, a, b)
+                           : box_z_compare(tris, a, b);
+    };
+
+    // Quantity of input elements 
+    int object_span = count;
+    
+    // Leaf node condition (2 or fewer elements, or max depth reached)
+    if (object_span <= 2 || depth >= 64) {
+        nodes[nodeIdx].start = start;
+        nodes[nodeIdx].count = count; // Leaf nodes use count > 0
+        // End recursion
+
+    // More than 2 elements
+    } else {
+        std::sort(indices.begin() + start, indices.begin() + end, comparator);
+        int mid_count = object_span / 2; // Cut input in half, divide into two subtrees
+
+        int leftIdx  = buildRecursive(tris, start, mid_count, depth + 1);                 // Recursive call
+        int rightIdx = buildRecursive(tris, start + mid_count, count - mid_count, depth + 1); // Recursive call
+
+        nodes[nodeIdx].left  = leftIdx;
+        nodes[nodeIdx].right = rightIdx;
+        nodes[nodeIdx].count = 0; // Interior nodes must set count = 0
+    }
+
+    return nodeIdx;
 }
+
+
 
 bool BVH::intersect(const std::vector<RayTriangle>& tris,
                     const Ray& ray, float tMin, float tMax, Hit& out) const {
-    // TODO(bvh): traverse for the NEAREST hit
+    // TODO: (bvh): traverse for the NEAREST hit
     // Walk the tree from the root and leave `out` describing the CLOSEST
     // triangle hit in [tMin, tMax]; return whether there was one.
     //
