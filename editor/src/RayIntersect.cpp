@@ -255,14 +255,50 @@ bool BVH::intersect(const std::vector<RayTriangle>& tris,
     //
     // Precompute invDir = 1/direction once per ray -- AABB::intersect expects
     // it, and recomputing per node puts three divisions in the hot loop.
-    (void)tris; (void)ray; (void)tMin; (void)tMax; (void)out;
-    return false;
+
+    if (nodes.empty()) return false;
+
+    glm::vec3 invDir = 1.0f / ray.direction; // Precompute inverse direction once
+    bool hitAnything = false;
+    float closestSoFar = tMax; // Shrinks as we find closer triangles
+
+    // Explicit stack of node indices (replaces recursion)
+    int stack[64];
+    int stackPtr = 0;
+    stack[stackPtr++] = 0; // Push root node
+
+    while (stackPtr > 0) {
+        const Node& node = nodes[stack[--stackPtr]]; // Pop next node
+
+        // Skip node if ray misses its bounding box
+        if (!node.box.intersect(ray, invDir, tMin, closestSoFar)) continue;
+
+        // Leaf node: test all triangles in this leaf
+        if (node.count > 0) {
+            for (int i = 0; i < node.count; i++) {
+                int triIndex = indices[node.start + i];
+                float t, u, v;
+
+                if (intersectTriangle(tris[triIndex], ray, tMin, closestSoFar, t, u, v)) {
+                    hitAnything  = true;
+                    closestSoFar = t; // Update upper bound for future checks
+                    fillTriangleHit(tris[triIndex], triIndex, ray, t, u, v, out);
+                }
+            }
+        // Interior node: push children onto stack
+        } else {
+            if (node.left  != -1) stack[stackPtr++] = node.left;
+            if (node.right != -1) stack[stackPtr++] = node.right;
+        }
+    }
+
+    return hitAnything;
 }
 
 bool BVH::occluded(const std::vector<RayTriangle>& tris,
                    const Ray& ray, float tMin, float tMax,
                    const Shape* ignore) const {
-    // TODO(bvh): traverse for ANY hit -- shadow rays
+    // TODO: (bvh): traverse for ANY hit -- shadow rays
     // Same walk as intersect(), one stopping rule different: a shadow ray only
     // asks "is anything in the way", so return true at the FIRST hit and stop
     // walking. Nothing shrinks here -- there is no nearest hit to track.
@@ -277,7 +313,7 @@ bool BVH::occluded(const std::vector<RayTriangle>& tris,
 float BVH::transmittance(const std::vector<RayTriangle>& tris,
                          const Ray& ray, float tMin, float tMax,
                          const Shape* ignore) const {
-    // TODO(bvh): traverse accumulating through transparent surfaces
+    // TODO: (bvh): traverse accumulating through transparent surfaces
     // The third stopping rule. occluded() cannot answer this question: it
     // stops at the first triangle, which makes a sheet of glass shadow exactly
     // like a brick.
