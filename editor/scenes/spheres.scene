@@ -1,0 +1,101 @@
+editor-scene 1
+# Editor scene file. Plain text on purpose - safe to read and diff.
+
+[scene]
+shapeCounter=5
+
+[camera]
+position=6.465439 2.4602735 4.1013026
+target=-0.19295439 0.36499992 0.19289769
+radius=8
+orbit=0.5307978 0.26499993
+
+[render]
+mode=1
+background=0.5604575 0.8077182 0.9607843
+width=640
+height=480
+maxDepth=10
+samplesPerPixel=4
+shadows=1
+reflections=1
+refractions=1
+transparentShadows=1
+shadowBias=0.001
+
+[timeline]
+length=5
+loop=1
+
+[shape]
+type=Light
+id=1
+name=Light
+position=1.5 3 4
+rotation=0 0 0
+uniformScaling=1
+scale=1
+scaleXYZ=1 1 1
+colorIndex=30
+customColor=0 0 0
+material=1 1 1 32 0 0 1.5
+lightType=0
+enabled=1
+lightColor=1 1 1
+intensity=1
+scales=0.15 1 0.8
+direction=0 -1 0
+attenuation=1 0 0
+
+[shape]
+type=Cube
+id=2
+name=Cube
+position=0 0 0
+rotation=0 349 0
+uniformScaling=0
+scale=1
+scaleXYZ=10 0.1 10
+colorIndex=1
+customColor=0 0 0
+material=1 1 1 32 0 0 1.5
+
+[shape]
+type=Sphere
+id=3
+name=Sphere
+position=0 0.5 0
+rotation=0 0 0
+uniformScaling=1
+scale=1
+scaleXYZ=1 1 1
+colorIndex=1
+customColor=0 0 0
+material=0.34 0.355 1 256 1 0 1.5
+
+[shape]
+type=Sphere
+id=4
+name=Sphere
+position=-1.1 0.5 0
+rotation=0 0 0
+uniformScaling=1
+scale=1
+scaleXYZ=1 1 1
+colorIndex=0
+customColor=0 0 0
+material=0 0 0 236 0.9 1 1.52
+
+[shape]
+type=Sphere
+id=5
+name=Sphere
+position=0.5 0.1 0.6
+rotation=0 0 0
+uniformScaling=1
+scale=0.3
+scaleXYZ=1 1 1
+colorIndex=3
+customColor=0 0 0
+material=1 1 1 32 0.35 0 1.5
+

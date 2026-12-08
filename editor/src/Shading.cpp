@@ -43,32 +43,46 @@ glm::vec3 RayTracer::shade(const Hit& hit, const Ray& ray, int depth) const {
     // TODO: (raytracer): the Whitted shading model: direct light, shadows, reflection, refraction
     // Return the colour seen along `ray` where it met the surface `hit`.
     // Build it in this order; each step is a checkpoint that renders.
+ 
+    if (!hit.shape) return settings.background;
+
     const float bias = settings.shadowBias;
     const Material& mat = hit.shape->getMaterial();
 
-    // Orient geometric normal onto the viewer's side for safe ray offsets
-    glm::vec3 geoNormal = (glm::dot(ray.direction, hit.geoNormal) < 0.0f)
-                        ? hit.geoNormal
-                        : -hit.geoNormal;
+    // Ensure normals and ray direction are valid unit vectors
+    glm::vec3 rayDir = glm::normalize(ray.direction);
+    glm::vec3 n = (glm::dot(hit.normal, hit.normal) > 0.0f)
+                ? glm::normalize(hit.normal)
+                : glm::vec3(0.0f, 1.0f, 0.0f);
+    glm::vec3 rawGeo = (glm::dot(hit.geoNormal, hit.geoNormal) > 0.0f)
+                     ? glm::normalize(hit.geoNormal)
+                     : n;
 
-    // Determine surface base color (textured if available, otherwise solid albedo)
+    // Orient geometric normal onto the viewer's side for safe ray offsets
+    glm::vec3 geoNormal = (glm::dot(rayDir, rawGeo) < 0.0f) ? rawGeo : -rawGeo;
+
+    // Determine surface base color and ensure it is in [0, 1] range
     glm::vec3 baseColor = hit.shape->getBaseColor();
+    if (baseColor.r > 1.0f || baseColor.g > 1.0f || baseColor.b > 1.0f) {
+        baseColor /= 255.0f;
+    }
+
     if (hit.hasTexCoords && !mat.texturePath.empty()) {
         const Texture* tex = TextureCache::get(mat.texturePath);
         if (tex && tex->valid()) {
-            baseColor *= tex->sample(hit.uv.x, hit.uv.y);
+            glm::vec3 texColor = tex->sample(hit.uv.x, hit.uv.y);
+            if (texColor.r > 1.0f || texColor.g > 1.0f || texColor.b > 1.0f) {
+                texColor /= 255.0f;
+            }
+            baseColor *= texColor;
         }
     }
 
     bool isRayTrace = (settings.mode == RayTraceSettings::Mode_RayTrace);
-   
-    // 1. DIRECT LIGHT. For every light in the scene, work out its geometry
-    //    and add its Phong contribution. lightGeometry() and
-    //    phongContribution() are YOUR functions from the lighting topic --
-    //    this is where they get used in anger. Getting only this far gives
-    //    a lit, shadowless, matte image, which is a correct ray CASTER.
+
+    // 1. DIRECT LIGHTING & 2. SHADOWS
     glm::vec3 color(0.0f);
-    glm::vec3 viewDir = glm::normalize(-ray.direction);
+    glm::vec3 viewDir = -rayDir;
 
     for (const SceneLightSample& light : scene.getLights()) {
         LightGeometry geom = lightGeometry(light, hit.point);
@@ -86,87 +100,58 @@ glm::vec3 RayTracer::shade(const Hit& hit, const Ray& ray, int depth) const {
             }
         }
 
-        // 1. DIRECT LIGHTING (attenuation is applied by caller per Lighting.h)
-        glm::vec3 contrib = phongContribution(light, mat, baseColor, hit.normal,
+        // 1. DIRECT LIGHTING (attenuation applied by caller per Lighting.h)
+        float atten = std::isfinite(geom.attenuation) ? geom.attenuation : 1.0f;
+        glm::vec3 contrib = phongContribution(light, mat, baseColor, n,
                                               viewDir, geom.direction, reach);
-        color += contrib * geom.attenuation;
+        color += contrib * atten;
     }
 
     // Stop before secondary bounces if we are in ray cast mode or out of bounce budget
     if (!isRayTrace || depth <= 0) {
-        return color;
+        return glm::clamp(color, 0.0f, 1.0f);
     }
 
-    // 2. SHADOWS. One shadow ray per light, towards it, out to the light's
-    //    distance. Pass the result in as phongContribution's `reach`.
-    //    Use transmittance() rather than occluded() so glass casts a soft
-    //    shadow instead of a brick's.
-    //
-    // 3. REFLECTION AND REFRACTION. Recurse, then blend with the Fresnel
-    //    term (schlick() above is given). Reflected colour must be BLENDED
-    //    with the surface by its reflectivity, not substituted for it: a
-    //    30%-reflective object is not a mirror.
-
+    // 3. REFLECTION AND REFRACTION
     float reflectivity = settings.reflections ? mat.reflectivity : 0.0f;
     float transparency = settings.refractions ? mat.transparency : 0.0f;
 
-    // Trace reflection ray
     glm::vec3 reflectColor(0.0f);
     if (reflectivity > 0.0f || transparency > 0.0f) {
-        glm::vec3 reflectDir = glm::normalize(glm::reflect(ray.direction, hit.normal));
+        glm::vec3 reflectDir = glm::normalize(glm::reflect(rayDir, n));
         Ray reflectRay(hit.point + geoNormal * bias, reflectDir);
         reflectColor = traceRay(reflectRay, depth - 1);
     }
 
-    // Handle dielectric refraction + Fresnel blend
     if (transparency > 0.0f) {
-        bool entering = glm::dot(ray.direction, hit.geoNormal) < 0.0f;
+        bool entering = glm::dot(rayDir, rawGeo) < 0.0f;
         float n1 = entering ? 1.0f : mat.indexOfRefraction;
         float n2 = entering ? mat.indexOfRefraction : 1.0f;
 
-        // hit.normal is already flipped to oppose ray.direction
-        glm::vec3 refractNormal = hit.normal;
-
         float eta = n1 / n2;
-        float cosTheta = std::min(glm::dot(-ray.direction, refractNormal), 1.0f);
+        float cosTheta = std::min(glm::dot(-rayDir, n), 1.0f);
         float sin2Theta = eta * eta * (1.0f - cosTheta * cosTheta);
 
         glm::vec3 refractColor(0.0f);
-        float fresnel = 1.0f; // Total internal reflection falls back to 100% reflection
+        float fresnel = 1.0f;
 
         if (sin2Theta <= 1.0f) {
             fresnel = schlick(cosTheta, n1, n2);
-            glm::vec3 refractDir = glm::normalize(glm::refract(ray.direction, refractNormal, eta));
-            // Offset through the surface along -geoNormal so the ray enters/exits cleanly
+            glm::vec3 refractDir = glm::normalize(glm::refract(rayDir, n, eta));
             Ray refractRay(hit.point - geoNormal * bias, refractDir);
             refractColor = traceRay(refractRay, depth - 1);
         }
 
         glm::vec3 glassColor = glm::mix(refractColor, reflectColor, fresnel);
         color = glm::mix(color, glassColor, transparency);
-
-    // Handle opaque glossy/metallic reflection blend
     } else if (reflectivity > 0.0f) {
         color = glm::mix(color, reflectColor, reflectivity);
     }
 
-    return color;
-   
-    // STEPS 2 AND 3 ARE Mode_RayTrace ONLY. A ray caster shoots primary
-    // rays and nothing else -- no shadow rays either -- so its output must
-    // not change when the shadow/reflection/refraction toggles move. The
-    // grader checks exactly that, and separately that the two modes do not
-    // produce the same image. Each of the three also has its own settings
-    // flag to respect on top of the mode.
-    //
-    // TEST `depth` BEFORE casting the first secondary ray, not after. The
-    // budget is meant to be spendable down to zero, and the grader checks
-    // that maxDepth = 0 renders identically to reflections turned off.
-    //
-    // OFFSET EVERY SECONDARY RAY ALONG hit.geoNormal, THE GEOMETRIC NORMAL,
-    // oriented onto the viewer's side -- not along hit.normal. The
-    // interpolated shading normal is the obvious choice and is subtly
-    // wrong: near a silhouette it can lie almost in the triangle's plane,
-    // so the nudge slides along the face instead of clearing it, and the
-    // ray re-hits the surface it just left. That is what surface acne is.
+    // Strip any NaNs and clamp to valid [0, 1] output range
+    if (!std::isfinite(color.r)) color.r = 0.0f;
+    if (!std::isfinite(color.g)) color.g = 0.0f;
+    if (!std::isfinite(color.b)) color.b = 0.0f;
+
+    return glm::clamp(color, 0.0f, 1.0f);
 }
