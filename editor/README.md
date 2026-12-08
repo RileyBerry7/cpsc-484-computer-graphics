@@ -1,5 +1,5 @@
 
-## Assignment 5
+## Assignment 6
 
 ---
 
@@ -9,7 +9,6 @@
 | **Compile/Run Instructions**          | "./editor" or "make clean && make && ./editor"  |
 | **OS**                                | Linux (Windows 11 - WSL)                        |
 | **Collaborators**                     | None                                            |
-| **Known Issues**                      | None                                            | 
 | **Additional Functionalties**         | None                                            |
 
 ---
@@ -19,26 +18,51 @@
 - https://learnopengl.com/
 - The Math of Computer Graphics - TEXTURES and SAMPLERS
 - https://www.youtube.com/watch?v=DuQDx0ZIxa8
+- Ray Tracing in One Weekend Series
+- https://raytracing.github.io/
 
 ---
 
-### **An explanation of why cube() returns one UV coordinate per triangle corner rather than one per vertex. Explain your answer in terms of the Cube's faces and shared corners:**
+### **Render Time Comparison:**
 
- A cube has 8 corners, and each corner is shared by 3 perpendicular faces that need to map to different parts of the texture. If we only stored one UV per vertex, all three faces meeting at that corner would be forced to use the exact same texture coordinate, causing heavy stretching. Returning one UV per triangle corner lets the same 3D vertex have different UV coordinates depending on which face is being drawn.
+| **Statistic**               | **Result**     |
+| :---                        | :---           |
+| **Face count**              | 82,614         |
+| **Pixel count**             | 2,073,600      |
+| **Aspect ratio**            | 16:9           |
+| **Resolution**              | 1920x1080p     |
+| **raycast time(BVH)**       | 5 min, 2 sec   |
+| **BVH render time**         | 47 min, 25 sec | 
+| **Bruteforce render time**  | ~310 hrs       |
+| **Performance ratio**       | ~1:393.4       |
 
 ---
 
-### **A description of what the Teapot's wrap seam looks like before it is repaired, and why the repair cannot be represented using one UV coordinate per vertex:**
+### **Why transmittance() cannot be implemented in terms of occluded():**
 
-Before fixing it, the wrap seam looks like a thin vertical strip down the teapot where the entire texture is squished and backwards. This happens because the triangles at the end of the wrap interpolate from u ≈ 0.99 back down to u = 0.0 instead of going forward to 1.0. You can't fix this with one UV per vertex because the vertices on that seam line need to act as u = 0.0 for the triangles starting the wrap and u = 1.0 for the triangles finishing it, which requires per-corner UVs.
+The transmittance() function can't use occluded() because occluded() stops at the first hit and only returns a true or false boolean. That treats semi-transparent objects like they are completely solid. To handle transparent shadows properly, transmittance() has to keep traversing the ray to multiply the transparency of every surface it passes through—including both the entry and exit points of closed objects—until it hits something opaque or reaches the light.
 
 ---
 
-### **An explanation of why nearest-neighbor sampling may be difficult to notice on a photograph such as 2k_earth_daymap.jpg but obvious on checker.png. Explain why the tests sample between texel centers:**
+### **Shadow Acne:**
 
-2k_earth_daymap.jpg is very high-resolution with smooth, organic color transitions, so individual texels are usually smaller than screen pixels and hard to notice unless you zoom way in. checker.png is low-resolution with sharp, high-contrast black and white edges, which makes nearest-neighbor's blocky "staircase" aliasing obvious. The tests sample between texel centers because sampling right on a texel center gives the exact same color for both nearest-neighbor and bilinear filtering—sampling in between forces bilinear to blend neighbors while nearest-neighbor snaps to one, proving the filter actually works.
+The term "shadow acne" is used to describe a common computer graphics bug where surfaces are peppered with black dots breaking the illusion of realistic lighting. In ray tracing it is commonly caused by floating point rounding errors, IEEE C++ floats have a limited set of representable numbers, they struggle the most with hyper-specific numbers with many digits because the Mantissa approximation becomes less and less accurate. The real issue crawls out of the woodwork once we start working with random numbers(or psuedo random), because generated random floats may be too detailed such that if a generated float is really really close to zero IEEE floats will be incapable or accurately representing so an implicit rounding to zero will happens. So, let's say we have a ray that hits a sphere at some point P. That point P could have hyper specific coordinates with many digits, if any of our coordinate components were too specific they might get rounded. Thus we are left with an inaccurate point P. Our new point could easily be nudged inside of the object who's surface it was on. Then if we create a new ray(for bouncing) and start it at our bad P point, the outgoing ray will inevitably hit and probly get stuck(if face culling is off) inside of the object. Eventually when it hits the bounce depth it will return black(because there is no light in the object), recursion will finish and the pixel looking at that point P on the sphere will be a black dot as a result.
+
+I followed the "Ray Tracing in Once Weekend" approach to fix this issue. I made it so that my ray intersection code checks for intersections very close to the ray's origin and ignores them. 
+
+---
+
+### **Why the recursion-depth check must occur before casting the first reflection ray, and what visual result would occur if the check were performed afterward:**
+
+Checking the recursion-depth before casting the first reflection ray prevents the error of infinite bounces. If this check were performed after a ray is created then for one, it would be a huge space leak and probably lead to a stack overflow(it would crash and not render), two it could visually look exactly the same just with worse performance, three any other bugs suck as washed out reflections or blacked out colors, none of which are desired.
+
+---
+
+### **Known Issues::**
+I had to halt the bruteforce raytrace render mid-progress because it became infeasable to finish on my laptop in a timely manner. I ended up doing the math and wrote my best appoximation based on the percent of the render that had finished.
 
 ---
 
 ### **Feedback:**
+
 None.
