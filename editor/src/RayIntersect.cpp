@@ -78,7 +78,7 @@ bool AABB::intersect(const Ray& r, const glm::vec3& invDir, float tMin, float tM
             if (t0 < tMax) tMax  = t0; // Shrink time upper bound
         }
 
-        if (tMax <= tMin) return false; // Check if time interval is empty
+        if (tMax < tMin) return false; // Check if time interval is empty
     }
     return true; // Time interval not empty = hit
 }

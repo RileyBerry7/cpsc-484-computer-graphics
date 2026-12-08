@@ -43,115 +43,134 @@ glm::vec3 RayTracer::shade(const Hit& hit, const Ray& ray, int depth) const {
     // TODO: (raytracer): the Whitted shading model: direct light, shadows, reflection, refraction
     // Return the colour seen along `ray` where it met the surface `hit`.
     // Build it in this order; each step is a checkpoint that renders.
- 
-    if (!hit.shape) return settings.background;
 
-    const float bias = settings.shadowBias;
+    const float EPSILON = settings.shadowBias;
     const Material& mat = hit.shape->getMaterial();
 
-    // Ensure normals and ray direction are valid unit vectors
-    glm::vec3 rayDir = glm::normalize(ray.direction);
-    glm::vec3 n = (glm::dot(hit.normal, hit.normal) > 0.0f)
-                ? glm::normalize(hit.normal)
-                : glm::vec3(0.0f, 1.0f, 0.0f);
-    glm::vec3 rawGeo = (glm::dot(hit.geoNormal, hit.geoNormal) > 0.0f)
-                     ? glm::normalize(hit.geoNormal)
-                     : n;
+    glm::vec3 V = glm::normalize(-ray.direction); // View vector pointing toward camera/ray origin
+    glm::vec3 N = glm::normalize(hit.normal);
 
-    // Orient geometric normal onto the viewer's side for safe ray offsets
-    glm::vec3 geoNormal = (glm::dot(rayDir, rawGeo) < 0.0f) ? rawGeo : -rawGeo;
+    // Orient geometric normal toward the viewer's side of the surface for secondary ray offsets
+    glm::vec3 geoN = glm::dot(hit.geoNormal, V) > 0.0f ? hit.geoNormal : -hit.geoNormal;
 
-    // Determine surface base color and ensure it is in [0, 1] range
+    // -------------------------------------------------------------------------
+    // 1. Base Albedo / Surface Color (with Texture Lookup if applicable)
+    // -------------------------------------------------------------------------
     glm::vec3 baseColor = hit.shape->getBaseColor();
-    if (baseColor.r > 1.0f || baseColor.g > 1.0f || baseColor.b > 1.0f) {
-        baseColor /= 255.0f;
-    }
-
     if (hit.hasTexCoords && !mat.texturePath.empty()) {
         const Texture* tex = TextureCache::get(mat.texturePath);
-        if (tex && tex->valid()) {
-            glm::vec3 texColor = tex->sample(hit.uv.x, hit.uv.y);
-            if (texColor.r > 1.0f || texColor.g > 1.0f || texColor.b > 1.0f) {
-                texColor /= 255.0f;
-            }
-            baseColor *= texColor;
+        if (tex != nullptr && tex->valid()) {
+            baseColor *= tex->sample(hit.uv.x, hit.uv.y);
         }
     }
 
+
+    // -------------------------------------------------------------------------
+    // 2. Stage 1 & Stage 2: Direct Illumination & Shadows
+    // -------------------------------------------------------------------------
+    glm::vec3 directColor(0.0f);
     bool isRayTrace = (settings.mode == RayTraceSettings::Mode_RayTrace);
 
-    // 1. DIRECT LIGHTING & 2. SHADOWS
-    glm::vec3 color(0.0f);
-    glm::vec3 viewDir = -rayDir;
-
-    for (const SceneLightSample& light : scene.getLights()) {
+    for (const auto& light : scene.getLights()) {
         LightGeometry geom = lightGeometry(light, hit.point);
-
-        // 2. SHADOWS (Mode_RayTrace only)
         float reach = 1.0f;
+
         if (isRayTrace && settings.shadows) {
-            Ray shadowRay(hit.point + geoNormal * bias, geom.direction);
-            float maxDist = geom.distance - bias;
+            Ray shadowRay(hit.point + geoN * EPSILON, geom.direction);
 
             if (settings.transparentShadows) {
-                reach = scene.transmittance(shadowRay, bias, maxDist, hit.shape);
+                reach = scene.transmittance(shadowRay, EPSILON, geom.distance - EPSILON, hit.shape);
             } else {
-                reach = scene.occluded(shadowRay, bias, maxDist, hit.shape) ? 0.0f : 1.0f;
+                bool blocked = scene.occluded(shadowRay, EPSILON, geom.distance - EPSILON, hit.shape);
+                reach = blocked ? 0.0f : 1.0f;
             }
         }
 
-        // 1. DIRECT LIGHTING (attenuation applied by caller per Lighting.h)
-        float atten = std::isfinite(geom.attenuation) ? geom.attenuation : 1.0f;
-        glm::vec3 contrib = phongContribution(light, mat, baseColor, n,
-                                              viewDir, geom.direction, reach);
-        color += contrib * atten;
+        // Accumulate ambient, diffuse, and specular contributions, scaled by attenuation
+        glm::vec3 contrib = phongContribution(
+            light, mat, baseColor, N, V, geom.direction, reach
+        );
+        directColor += contrib * geom.attenuation;
     }
 
-    // Stop before secondary bounces if we are in ray cast mode or out of bounce budget
-    if (!isRayTrace || depth <= 0) {
-        return glm::clamp(color, 0.0f, 1.0f);
+    // In Ray Cast mode or if max bounce depth is reached, return direct lighting only
+    if (!isRayTrace || depth >= settings.maxDepth) {
+        return directColor;
     }
 
-    // 3. REFLECTION AND REFRACTION
-    float reflectivity = settings.reflections ? mat.reflectivity : 0.0f;
-    float transparency = settings.refractions ? mat.transparency : 0.0f;
+    // -------------------------------------------------------------------------
+    // 3. Stage 3: Secondary Rays (Reflection & Refraction)
+    // -------------------------------------------------------------------------
+    float kr = mat.reflectivity;
+    float transparency = mat.transparency;
 
-    glm::vec3 reflectColor(0.0f);
-    if (reflectivity > 0.0f || transparency > 0.0f) {
-        glm::vec3 reflectDir = glm::normalize(glm::reflect(rayDir, n));
-        Ray reflectRay(hit.point + geoNormal * bias, reflectDir);
-        reflectColor = traceRay(reflectRay, depth - 1);
+    glm::vec3 reflColor(0.0f);
+    glm::vec3 refrColor(0.0f);
+
+    bool doReflect = settings.reflections && (kr > 0.0f || (settings.refractions && transparency > 0.0f));
+    bool doRefract = settings.refractions && (transparency > 0.0f);
+
+    // --- Reflection Ray ---
+    if (doReflect) {
+        glm::vec3 reflDir = glm::normalize(glm::reflect(glm::normalize(ray.direction), N));
+        Ray reflRay(hit.point + geoN * EPSILON, reflDir);
+
+        Hit reflHit;
+        if (scene.intersect(reflRay, EPSILON, std::numeric_limits<float>::max(), reflHit)) {
+            reflColor = shade(reflHit, reflRay, depth + 1);
+        } else {
+            reflColor = settings.background;
+        }
     }
 
-    if (transparency > 0.0f) {
-        bool entering = glm::dot(rayDir, rawGeo) < 0.0f;
-        float n1 = entering ? 1.0f : mat.indexOfRefraction;
-        float n2 = entering ? mat.indexOfRefraction : 1.0f;
+    // --- Refraction Ray (Transparent Materials) ---
+    if (doRefract) {
+        glm::vec3 I = glm::normalize(ray.direction);
+        glm::vec3 refrN = N;
+        float n1 = 1.0f;                   // Air
+        float n2 = mat.indexOfRefraction;  // Material index of refraction
+        float cosTheta = glm::dot(-I, refrN);
 
-        float eta = n1 / n2;
-        float cosTheta = std::min(glm::dot(-rayDir, n), 1.0f);
-        float sin2Theta = eta * eta * (1.0f - cosTheta * cosTheta);
-
-        glm::vec3 refractColor(0.0f);
-        float fresnel = 1.0f;
-
-        if (sin2Theta <= 1.0f) {
-            fresnel = schlick(cosTheta, n1, n2);
-            glm::vec3 refractDir = glm::normalize(glm::refract(rayDir, n, eta));
-            Ray refractRay(hit.point - geoNormal * bias, refractDir);
-            refractColor = traceRay(refractRay, depth - 1);
+        // If cosTheta < 0 (or hit.backface is true), the ray is exiting the object into air
+        if (cosTheta < 0.0f) {
+            cosTheta = -cosTheta;
+            refrN = -refrN;
+            std::swap(n1, n2);
         }
 
-        glm::vec3 glassColor = glm::mix(refractColor, reflectColor, fresnel);
-        color = glm::mix(color, glassColor, transparency);
-    } else if (reflectivity > 0.0f) {
-        color = glm::mix(color, reflectColor, reflectivity);
+        float eta = n1 / n2;
+        glm::vec3 refrDir = glm::refract(I, refrN, eta);
+
+        // Check for Total Internal Reflection (glm::refract returns zero vector)
+        if (glm::length(refrDir) > 0.0f) {
+            // Offset into the side the refracted ray is traveling
+            glm::vec3 refrGeoN = glm::dot(hit.geoNormal, refrDir) > 0.0f ? hit.geoNormal : -hit.geoNormal;
+            Ray refrRay(hit.point + refrGeoN * EPSILON, glm::normalize(refrDir));
+
+            Hit refrHit;
+            if (scene.intersect(refrRay, EPSILON, std::numeric_limits<float>::max(), refrHit)) {
+                refrColor = shade(refrHit, refrRay, depth + 1);
+            } else {
+                refrColor = settings.background;
+            }
+
+            // Use Schlick's approximation to blend reflection and transmission
+            float fresnel = schlick(cosTheta, n1, n2);
+            float effectiveKr = settings.reflections ? std::max(kr, fresnel) : 0.0f;
+
+            glm::vec3 transPart = refrColor * (1.0f - effectiveKr) + reflColor * effectiveKr;
+            return directColor * (1.0f - transparency) + transPart * transparency;
+        } else {
+            // Total internal reflection: all transparent energy reflects
+            return directColor * (1.0f - transparency) + reflColor * transparency;
+        }
     }
 
-    // Strip any NaNs and clamp to valid [0, 1] output range
-    if (!std::isfinite(color.r)) color.r = 0.0f;
-    if (!std::isfinite(color.g)) color.g = 0.0f;
-    if (!std::isfinite(color.b)) color.b = 0.0f;
+    // --- Opaque Reflective Surface Blending ---
+    if (settings.reflections && kr > 0.0f) {
+        return directColor * (1.0f - kr) + reflColor * kr;
+    }
 
-    return glm::clamp(color, 0.0f, 1.0f);
+    return directColor;
 }
+  
