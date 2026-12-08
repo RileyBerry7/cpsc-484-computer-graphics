@@ -53,15 +53,18 @@ glm::vec3 RayTracer::shade(const Hit& hit, const Ray& ray, int depth) const {
     // Orient geometric normal toward the viewer's side of the surface for secondary ray offsets
     glm::vec3 geoN = glm::dot(hit.geoNormal, V) > 0.0f ? hit.geoNormal : -hit.geoNormal;
 
-    // 1. Base Albedo / Surface Color
+    // 1. Base Albedo / Surface Colo
     glm::vec3 baseColor = hit.shape->getBaseColor();
     if (hit.hasTexCoords && !mat.texturePath.empty()) {
         const Texture* tex = TextureCache::get(mat.texturePath);
         if (tex != nullptr && tex->valid()) {
-            baseColor *= tex->sample(hit.uv.x, hit.uv.y);
+            glm::vec3 texColor = tex->sample(hit.uv.x, hit.uv.y);
+            if (texColor.r > 1.0f || texColor.g > 1.0f || texColor.b > 1.0f) {
+                texColor /= 255.0f;
+            }
+            baseColor *= texColor;
         }
     }
-
 
     // 2. Direct Illumination & Shadows
     glm::vec3 directColor(0.0f);
