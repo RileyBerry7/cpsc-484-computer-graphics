@@ -53,9 +53,7 @@ glm::vec3 RayTracer::shade(const Hit& hit, const Ray& ray, int depth) const {
     // Orient geometric normal toward the viewer's side of the surface for secondary ray offsets
     glm::vec3 geoN = glm::dot(hit.geoNormal, V) > 0.0f ? hit.geoNormal : -hit.geoNormal;
 
-    // -------------------------------------------------------------------------
-    // 1. Base Albedo / Surface Color (with Texture Lookup if applicable)
-    // -------------------------------------------------------------------------
+    // 1. Base Albedo / Surface Color
     glm::vec3 baseColor = hit.shape->getBaseColor();
     if (hit.hasTexCoords && !mat.texturePath.empty()) {
         const Texture* tex = TextureCache::get(mat.texturePath);
@@ -65,9 +63,7 @@ glm::vec3 RayTracer::shade(const Hit& hit, const Ray& ray, int depth) const {
     }
 
 
-    // -------------------------------------------------------------------------
-    // 2. Stage 1 & Stage 2: Direct Illumination & Shadows
-    // -------------------------------------------------------------------------
+    // 2. Direct Illumination & Shadows
     glm::vec3 directColor(0.0f);
     bool isRayTrace = (settings.mode == RayTraceSettings::Mode_RayTrace);
 
@@ -98,9 +94,7 @@ glm::vec3 RayTracer::shade(const Hit& hit, const Ray& ray, int depth) const {
         return directColor;
     }
 
-    // -------------------------------------------------------------------------
-    // 3. Stage 3: Secondary Rays (Reflection & Refraction)
-    // -------------------------------------------------------------------------
+    // 3. Secondary Rays (Reflection & Refraction)
     float kr = mat.reflectivity;
     float transparency = mat.transparency;
 
@@ -110,7 +104,7 @@ glm::vec3 RayTracer::shade(const Hit& hit, const Ray& ray, int depth) const {
     bool doReflect = settings.reflections && (kr > 0.0f || (settings.refractions && transparency > 0.0f));
     bool doRefract = settings.refractions && (transparency > 0.0f);
 
-    // --- Reflection Ray ---
+    // Reflection ray
     if (doReflect) {
         glm::vec3 reflDir = glm::normalize(glm::reflect(glm::normalize(ray.direction), N));
         Ray reflRay(hit.point + geoN * EPSILON, reflDir);
@@ -123,7 +117,7 @@ glm::vec3 RayTracer::shade(const Hit& hit, const Ray& ray, int depth) const {
         }
     }
 
-    // --- Refraction Ray (Transparent Materials) ---
+    // Refraction ray
     if (doRefract) {
         glm::vec3 I = glm::normalize(ray.direction);
         glm::vec3 refrN = N;
@@ -166,7 +160,7 @@ glm::vec3 RayTracer::shade(const Hit& hit, const Ray& ray, int depth) const {
         }
     }
 
-    // --- Opaque Reflective Surface Blending ---
+    // Opaque Reflective Surface Blending
     if (settings.reflections && kr > 0.0f) {
         return directColor * (1.0f - kr) + reflColor * kr;
     }
